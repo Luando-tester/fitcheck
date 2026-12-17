@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FitCheck — Thử đồ AI (HackTheFashion)</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 20px; color: #1a1a1a; }
+  h1 { font-size: 22px; } .sub { color: #555; }
+  .badge { display: inline-block; background: #fff3cd; border: 1px solid #e6c200; padding: 2px 8px; border-radius: 6px; font-size: 13px; }
+  .badge.live { background: #d4edda; border-color: #28a745; }
+  .card { border: 1px solid #ddd; border-radius: 10px; padding: 14px; margin: 14px 0; }
+  .garments { display: flex; gap: 10px; }
+  .g { flex: 1; border: 2px solid #ddd; border-radius: 8px; padding: 10px; cursor: pointer; text-align: center; }
+  .g.sel { border-color: #111; background: #f6f6f6; }
+  .g .sw { height: 70px; border-radius: 6px; margin-bottom: 8px; }
+  .g img { width: 100%; height: 110px; object-fit: cover; border-radius: 6px; margin-bottom: 8px; display: block; }
+  label { display: block; margin: 8px 0 4px; font-weight: 600; }
+  input[type=text], input[type=number] { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; }
+  button { background: #111; color: #fff; border: 0; padding: 12px 20px; border-radius: 8px; font-size: 16px; cursor: pointer; width: 100%; }
+  button:disabled { opacity: .5; }
+  #preview, #resultImg { max-width: 100%; border-radius: 8px; margin-top: 10px; }
+  #result { display: none; }
+  .note { font-size: 13px; color: #555; }
+  .consent { font-size: 14px; font-weight: 400; }
+</style>
+</head>
+<body>
+<h1>FitCheck 👕</h1>
+<p class="sub">Thử đồ AI bằng Clothsy — HackTheFashion Global'26, track E-Commerce Integration.</p>
+<p><span id="modeBadge" class="badge">MOCK — chưa phải kết quả AI thật</span></p>
+
+<div class="card">
+  <label>1. Ảnh của bạn (người lớn, chính diện, toàn thân càng tốt)</label>
+  <input type="file" id="photo" accept="image/jpeg,image/png">
+  <img id="preview" alt="" style="display:none">
+  <p class="note">Ảnh ≤ 4 MB (giới hạn Clothsy). Ở chế độ mock, ảnh chỉ hiện trên trình duyệt của bạn, không gửi đi đâu.</p>
+  <label class="consent"><input type="checkbox" id="consent"> Tôi đủ 18 tuổi, đây là ảnh của tôi và tôi đồng ý để ảnh được xử lý làm try-on.</label>
+</div>
+
+<div class="card">
+  <label>2. Chọn đồ thử</label>
+  <div class="garments">
+    <div class="g sel" data-id="trench"><img src="/garments/trench.jpg" alt="Trench coat nâu thắt đai" onerror="this.outerHTML='&lt;div class=sw style=background:#d9b98c&gt;&lt;/div&gt;'">Trench coat nâu thắt đai<br><b>1.290.000đ</b></div>
+    <div class="g" data-id="cream"><img src="/garments/cream.jpg" alt="Trench dáng ngắn màu kem" onerror="this.outerHTML='&lt;div class=sw style=background:#ffe9c9&gt;&lt;/div&gt;'">Trench dáng ngắn màu kem<br><b>890.000đ</b></div>
+    <div class="g" data-id="blackcoat"><img src="/garments/blackcoat.jpg" alt="Áo khoác đen hai hàng cúc" onerror="this.outerHTML='&lt;div class=sw style=background:#333&gt;&lt;/div&gt;'">Áo khoác đen hai hàng cúc<br><b>1.490.000đ</b></div>
+  </div>
+</div>
+
+<div class="card">
+  <label>3. Size của bạn (để gợi ý size)</label>
+  <div style="display:flex;gap:10px">
+    <div style="flex:1"><label>Chiều cao (cm)</label><input type="number" id="height" placeholder="vd 170"></div>
+    <div style="flex:1"><label>Cân nặng (kg)</label><input type="number" id="weight" placeholder="vd 65"></div>
+    <div style="flex:1"><label>Size thường mặc</label><input type="text" id="size" placeholder="M"></div>
+  </div>
+</div>
+
+<button id="go" disabled>Thử đồ</button>
+<p id="status" class="note"></p>
+
+<div class="card" id="result">
+  <h3>Kết quả</h3>
+  <p id="resultNote" class="note"></p>
+  <img id="resultImg" alt="" style="display:none">
+  <p id="sizeOut"></p>
+  <p class="note">Ảnh kết quả được gắn nhãn AI tạo ra (theo yêu cầu của Clothsy).</p>
+</div>
+
+<script>
+let garmentId = "trench", photoDataUrl = "", mode = "mock";
+fetch("/api/health").then(r => r.json()).then(d => {
+  mode = d.mode;
+  const b = document.getElementById("modeBadge");
+  if (mode === "live") { b.textContent = "LIVE — Clothsy API thật"; b.classList.add("live"); }
+});
+document.querySelectorAll(".g").forEach(el => el.onclick = () => {
+  document.querySelectorAll(".g").forEach(x => x.classList.remove("sel"));
+  el.classList.add("sel"); garmentId = el.dataset.id;
+});
+document.getElementById("photo").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (f.size > 4 * 1024 * 1024) { alert("Ảnh vượt 4 MB — Clothsy không nhận."); return; }
+  const r = new FileReader();
+  r.onload = () => { photoDataUrl = r.result; const p = document.getElementById("preview"); p.src = photoDataUrl; p.style.display = "block"; check(); };
+  r.readAsDataURL(f);
+};
+document.getElementById("consent").onchange = check;
+function check() {
+  document.getElementById("go").disabled = !(photoDataUrl && document.getElementById("consent").checked);
+}
+document.getElementById("go").onclick = async () => {
+  const st = document.getElementById("status");
+  st.textContent = mode === "live" ? "Đang gọi Clothsy (tối đa ~55s)..." : "Đang xử lý mock (~2s)...";
+  document.getElementById("result").style.display = "none";
+  try {
+    const body = { garmentId, size: document.getElementById("size").value,
+      heightCm: document.getElementById("height").value, weightKg: document.getElementById("weight").value };
+    if (mode === "live") body.personImageDataUrl = photoDataUrl;
+    const r = await fetch("/api/tryon", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "lỗi server");
+    document.getElementById("result").style.display = "block";
+    document.getElementById("resultNote").textContent = d.note || "";
+    document.getElementById("sizeOut").textContent = d.sizeSuggestion ? d.sizeSuggestion.note : "";
+    const img = document.getElementById("resultImg");
+    if (d.resultUrl) { img.src = d.resultUrl; img.style.display = "block"; }
+    else { img.style.display = "none"; }
+    st.textContent = d.mode === "mock" ? "Xong (mock). Ảnh thật sẽ hiện ở đây khi có key Clothsy." : "Xong — kết quả AI thật.";
+  } catch (e) { st.textContent = "Lỗi: " + e.message; }
+};
+</script>
+</body>
+</html>

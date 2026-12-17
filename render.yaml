@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: fitcheck
+    runtime: node
+    plan: free
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: CLOTHSY_API_KEY
+        sync: false
+      - key: TRYON_PER_IP_HOUR
+        value: "3"
+      - key: TRYON_DAILY_CAP
+        value: "20"
