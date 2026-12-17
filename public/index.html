@@ -91,22 +91,43 @@ function check() {
 }
 document.getElementById("go").onclick = async () => {
   const st = document.getElementById("status");
-  st.textContent = mode === "live" ? "Đang gọi Clothsy (tối đa ~55s)..." : "Đang xử lý mock (~2s)...";
+  st.textContent = mode === "live" ? "Đang gọi Clothsy (thường 20–60s, trang tự chờ)..." : "Đang xử lý mock (~2s)...";
   document.getElementById("result").style.display = "none";
   try {
     const body = { garmentId, size: document.getElementById("size").value,
       heightCm: document.getElementById("height").value, weightKg: document.getElementById("weight").value };
     if (mode === "live") body.personImageDataUrl = photoDataUrl;
     const r = await fetch("/api/tryon", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const d = await r.json();
+    let d = await r.json();
     if (!r.ok) throw new Error(d.error || "lỗi server");
+    // Server trả "processing" khi Clothsy chưa xong trong ~40s đầu —
+    // poll trạng thái mỗi 4s, tối đa ~2 phút, thay vì treo 1 request dài.
+    if (d.status === "processing" && d.tryonId) {
+      const keep = { garment: d.garment, sizeSuggestion: d.sizeSuggestion };
+      const deadline = Date.now() + 120000;
+      while (Date.now() < deadline) {
+        st.textContent = "Clothsy đang xử lý ảnh... (trang tự chờ, đừng đóng)";
+        await new Promise(res => setTimeout(res, 4000));
+        const sr = await fetch("/api/tryon-status?id=" + encodeURIComponent(d.tryonId));
+        const sd = await sr.json();
+        if (!sr.ok) throw new Error(sd.error || "lỗi kiểm tra trạng thái");
+        d = Object.assign({}, keep, sd);
+        if (d.status === "success" || d.status === "failed") break;
+      }
+      if (d.status !== "success" && d.status !== "failed") {
+        throw new Error("Clothsy xử lý quá lâu (>2 phút) — thử lại sau ít phút.");
+      }
+    }
     document.getElementById("result").style.display = "block";
     document.getElementById("resultNote").textContent = d.note || "";
     document.getElementById("sizeOut").textContent = d.sizeSuggestion ? d.sizeSuggestion.note : "";
     const img = document.getElementById("resultImg");
     if (d.resultUrl) { img.src = d.resultUrl; img.style.display = "block"; }
     else { img.style.display = "none"; }
-    st.textContent = d.mode === "mock" ? "Xong (mock). Ảnh thật sẽ hiện ở đây khi có key Clothsy." : "Xong — kết quả AI thật.";
+    st.textContent = d.mode === "mock" ? "Xong (mock). Ảnh thật sẽ hiện ở đây khi có key Clothsy."
+      : d.status === "failed" ? "Try-on thất bại — thử lại với ảnh khác."
+      : d.mode === "mock-fallback" ? "Live đang bận — đang hiện kết quả mẫu."
+      : "Xong — kết quả AI thật.";
   } catch (e) { st.textContent = "Lỗi: " + e.message; }
 };
 </script>

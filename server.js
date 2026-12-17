@@ -1,7 +1,9 @@
 // FitCheck mock/live server — zero dependencies, Node 18+ (fetch built-in).
 // MOCK (mặc định, không cần key): POST /api/tryon trả kết quả giả + gợi ý size.
 // LIVE (khi có CLOTHSY_API_KEY): upload ảnh lên Clothsy POST /images rồi gọi
-// POST /tryons/sync, trả resultUrl thật. Key chỉ ở env, không ra browser.
+// POST /tryons (async, 202) + poll GET /tryons/{id} tối đa ~40s trong request;
+// chưa xong thì trả {status:"processing", tryonId} để client poll tiếp qua
+// GET /api/tryon-status — tránh vượt Vercel function 60s. Key chỉ ở env.
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -107,8 +109,11 @@ async function clothsyTryon({ personDataUrl, garmentId }) {
   const personImageId = await uploadImage(buf, m[1], "person.jpg");
   const garmentImageId = await uploadImage(gBuf, gType, GARMENTS[gid].file);
 
-  // 2. Try-on đồng bộ (chờ tối đa ~55s phía Clothsy), garment bằng id đã upload.
-  const resp = await fetch(`${BASE}/tryons/sync`, {
+  // 2. Try-on ASYNC: POST /tryons trả 202 {id, pollUrl}, rồi poll mỗi 3s
+  // tối đa ~40s trong request này (2 upload + 40s poll vẫn dưới trần 60s
+  // của Vercel). Chưa xong -> trả status "processing" + id cho client poll
+  // tiếp qua /api/tryon-status, không treo request.
+  const resp = await fetch(`${BASE}/tryons`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${API_KEY}`,
@@ -122,8 +127,26 @@ async function clothsyTryon({ personDataUrl, garmentId }) {
       consent: true,
     }),
   });
-  const data = await resp.json();
-  if (!resp.ok) throw new Error(`POST /tryons/sync lỗi ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(`POST /tryons lỗi ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`);
+  if (!data.id) throw new Error(`POST /tryons không trả id: ${JSON.stringify(data).slice(0, 200)}`);
+  if (data.status === "success" || data.status === "failed") return data;
+  const deadline = Date.now() + 40_000;
+  let last = data;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 3000));
+    last = await getTryon(data.id);
+    if (last.status === "success" || last.status === "failed") return last;
+  }
+  return { id: data.id, status: "processing", resultUrl: null };
+}
+
+async function getTryon(id) {
+  const resp = await fetch(`${BASE}/tryons/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${API_KEY}` },
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(`GET /tryons/${id} lỗi ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`);
   return data; // { id, status, resultUrl, ... }
 }
 
@@ -145,6 +168,29 @@ const server = http.createServer(async (req, res) => {
       const img = fs.readFileSync(p);
       res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": img.length, "Cache-Control": "public, max-age=86400" });
       return res.end(img);
+    }
+    if (req.method === "GET" && (req.url || "").startsWith("/api/tryon-status")) {
+      const id = new URL(req.url, "http://localhost").searchParams.get("id") || "";
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
+        return sendJson(res, 400, { ok: false, error: "id không hợp lệ" });
+      }
+      if (MODE === "mock") {
+        return sendJson(res, 200, { mode: "mock", status: "success", tryonId: id, resultUrl: null });
+      }
+      try {
+        const data = await getTryon(id);
+        return sendJson(res, 200, {
+          mode: "live",
+          status: data.status,
+          resultUrl: data.resultUrl || null,
+          tryonId: data.id || id,
+          note: data.status === "success" ? "Kết quả AI thật từ Clothsy."
+            : data.status === "failed" ? "Try-on thất bại phía Clothsy — thử lại với ảnh khác."
+            : "Đang xử lý...",
+        });
+      } catch (e) {
+        return sendJson(res, 502, { ok: false, error: String(e.message || e).slice(0, 300) });
+      }
     }
     if (req.method === "POST" && req.url === "/api/tryon") {
       const body = JSON.parse(await readBody(req));
@@ -186,7 +232,10 @@ const server = http.createServer(async (req, res) => {
         tryonId: data.id,
         garment,
         sizeSuggestion: suggestion,
-        note: data.status === "success" ? "Kết quả AI thật từ Clothsy." : `Try-on chưa xong: ${data.status}`,
+        note: data.status === "success" ? "Kết quả AI thật từ Clothsy."
+          : data.status === "processing" ? "Đang xử lý phía Clothsy — trang sẽ tự chờ kết quả..."
+          : data.status === "failed" ? "Try-on thất bại phía Clothsy — thử lại với ảnh khác."
+          : `Try-on chưa xong: ${data.status}`,
       });
     }
     if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
