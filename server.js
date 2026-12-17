@@ -192,4 +192,7 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   server.listen(PORT, () => console.log(`FitCheck (${MODE}) http://localhost:${PORT}`));
 }
-module.exports = { rateLimitLive, GARMENTS, garmentPath };
+module.exports = server;
+module.exports.rateLimitLive = rateLimitLive;
+module.exports.GARMENTS = GARMENTS;
+module.exports.garmentPath = garmentPath;
