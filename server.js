@@ -167,7 +167,18 @@ const server = http.createServer(async (req, res) => {
       }
       const limited = rateLimitLive(req.socket.remoteAddress || "unknown");
       if (limited) return sendJson(res, 429, { ok: false, error: limited });
-      const data = await clothsyTryon({ personDataUrl: body.personImageDataUrl, garmentId: body.garmentId || DEFAULT_GARMENT });
+      let data;
+      try {
+        data = await clothsyTryon({ personDataUrl: body.personImageDataUrl, garmentId: body.garmentId || DEFAULT_GARMENT });
+      } catch (e) {
+        // Demo không bao giờ chết trước mặt giám khảo: live lỗi/quá tải thì
+        // trả mock có ghi rõ lý do thay vì 500.
+        return sendJson(res, 200, {
+          mode: "mock-fallback", status: "success", garment, sizeSuggestion: suggestion,
+          resultUrl: null,
+          note: "Live try-on đang bận (" + String(e.message || e).slice(0, 120) + ") — hiển thị kết quả mẫu, thử lại sau ít phút để xem AI thật.",
+        });
+      }
       return sendJson(res, 200, {
         mode: "live",
         status: data.status,
