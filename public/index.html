@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FitCheck — Thử đồ AI (HackTheFashion)</title>
+<title>FitCheck — AI Virtual Try-On with Size Recommendation</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 20px; color: #1a1a1a; }
   h1 { font-size: 22px; } .sub { color: #555; }
@@ -27,44 +27,46 @@
 </head>
 <body>
 <h1>FitCheck 👕</h1>
-<p class="sub">Thử đồ AI bằng Clothsy — HackTheFashion Global'26, track E-Commerce Integration.</p>
-<p><span id="modeBadge" class="badge">MOCK — chưa phải kết quả AI thật</span></p>
+<p class="sub">See it on you, order the right size: Clothsy AI try-on + instant size recommendation. HackTheFashion Global'26 — E-Commerce Integration track.</p>
+<p><span id="modeBadge" class="badge">MOCK — not a real AI result yet</span></p>
 
 <div class="card">
-  <label>1. Ảnh của bạn (người lớn, chính diện, toàn thân càng tốt)</label>
+  <label>1. Your photo (adult, front-facing, full body works best)</label>
   <input type="file" id="photo" accept="image/jpeg,image/png">
   <img id="preview" alt="" style="display:none">
-  <p class="note">Ảnh ≤ 4 MB (giới hạn Clothsy). Ở chế độ mock, ảnh chỉ hiện trên trình duyệt của bạn, không gửi đi đâu.</p>
-  <label class="consent"><input type="checkbox" id="consent"> Tôi đủ 18 tuổi, đây là ảnh của tôi và tôi đồng ý để ảnh được xử lý làm try-on.</label>
+  <p class="note">JPEG/PNG up to 4 MB (Clothsy limit). In mock mode your photo never leaves your browser; in live mode it is sent to Clothsy for processing and is not stored by FitCheck.</p>
+  <label class="consent"><input type="checkbox" id="consent"> I am 18+, this is my own photo, and I consent to it being processed for the try-on.</label>
 </div>
 
 <div class="card">
-  <label>2. Chọn đồ thử</label>
+  <label>2. Pick a garment</label>
   <div class="garments">
-    <div class="g sel" data-id="trench"><img src="/garments/trench.jpg" alt="Trench coat nâu thắt đai" onerror="this.outerHTML='&lt;div class=sw style=background:#d9b98c&gt;&lt;/div&gt;'">Trench coat nâu thắt đai<br><b>1.290.000đ</b></div>
-    <div class="g" data-id="cream"><img src="/garments/cream.jpg" alt="Trench dáng ngắn màu kem" onerror="this.outerHTML='&lt;div class=sw style=background:#ffe9c9&gt;&lt;/div&gt;'">Trench dáng ngắn màu kem<br><b>890.000đ</b></div>
-    <div class="g" data-id="blackcoat"><img src="/garments/blackcoat.jpg" alt="Áo khoác đen hai hàng cúc" onerror="this.outerHTML='&lt;div class=sw style=background:#333&gt;&lt;/div&gt;'">Áo khoác đen hai hàng cúc<br><b>1.490.000đ</b></div>
+    <div class="g sel" data-id="trench"><img src="/garments/trench.jpg" alt="Tan belted trench coat" onerror="this.outerHTML='&lt;div class=sw style=background:#d9b98c&gt;&lt;/div&gt;'">Tan belted trench coat<br><b>1.290.000đ</b></div>
+    <div class="g" data-id="cream"><img src="/garments/cream.jpg" alt="Cream cropped trench" onerror="this.outerHTML='&lt;div class=sw style=background:#ffe9c9&gt;&lt;/div&gt;'">Cream cropped trench<br><b>890.000đ</b></div>
+    <div class="g" data-id="blackcoat"><img src="/garments/blackcoat.jpg" alt="Black double-breasted coat" onerror="this.outerHTML='&lt;div class=sw style=background:#333&gt;&lt;/div&gt;'">Black double-breasted coat<br><b>1.490.000đ</b></div>
   </div>
 </div>
 
 <div class="card">
-  <label>3. Size của bạn (để gợi ý size)</label>
+  <label>3. Your measurements (for the size recommendation)</label>
   <div style="display:flex;gap:10px">
-    <div style="flex:1"><label>Chiều cao (cm)</label><input type="number" id="height" placeholder="vd 170"></div>
-    <div style="flex:1"><label>Cân nặng (kg)</label><input type="number" id="weight" placeholder="vd 65"></div>
-    <div style="flex:1"><label>Size thường mặc</label><input type="text" id="size" placeholder="M"></div>
+    <div style="flex:1"><label>Height (cm)</label><input type="number" id="height" placeholder="e.g. 170"></div>
+    <div style="flex:1"><label>Weight (kg)</label><input type="number" id="weight" placeholder="e.g. 65"></div>
+    <div style="flex:1"><label>Your usual size</label><input type="text" id="size" placeholder="M"></div>
   </div>
 </div>
 
-<button id="go" disabled>Thử đồ</button>
+<button id="go" disabled>Try it on</button>
 <p id="status" class="note"></p>
 
 <div class="card" id="result">
-  <h3>Kết quả</h3>
+  <h3>Your result</h3>
   <p id="resultNote" class="note"></p>
   <img id="resultImg" alt="" style="display:none">
   <p id="sizeOut"></p>
-  <p class="note">Ảnh kết quả được gắn nhãn AI tạo ra (theo yêu cầu của Clothsy).</p>
+  <button id="cartBtn" style="display:none">Add to cart</button>
+  <p id="cartNote" class="note"></p>
+  <p class="note">Result images are labeled as AI-generated (per Clothsy requirements).</p>
 </div>
 
 <script>
@@ -72,7 +74,7 @@ let garmentId = "trench", photoDataUrl = "", mode = "mock";
 fetch("/api/health").then(r => r.json()).then(d => {
   mode = d.mode;
   const b = document.getElementById("modeBadge");
-  if (mode === "live") { b.textContent = "LIVE — Clothsy API thật"; b.classList.add("live"); }
+  if (mode === "live") { b.textContent = "LIVE — real Clothsy API"; b.classList.add("live"); }
 });
 document.querySelectorAll(".g").forEach(el => el.onclick = () => {
   document.querySelectorAll(".g").forEach(x => x.classList.remove("sel"));
@@ -80,7 +82,7 @@ document.querySelectorAll(".g").forEach(el => el.onclick = () => {
 });
 document.getElementById("photo").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
-  if (f.size > 4 * 1024 * 1024) { alert("Ảnh vượt 4 MB — Clothsy không nhận."); return; }
+  if (f.size > 4 * 1024 * 1024) { alert("Photo exceeds 4 MB — Clothsy cannot accept it."); return; }
   const r = new FileReader();
   r.onload = () => { photoDataUrl = r.result; const p = document.getElementById("preview"); p.src = photoDataUrl; p.style.display = "block"; check(); };
   r.readAsDataURL(f);
@@ -91,7 +93,7 @@ function check() {
 }
 document.getElementById("go").onclick = async () => {
   const st = document.getElementById("status");
-  st.textContent = mode === "live" ? "Đang gọi Clothsy (thường 20–60s, trang tự chờ)..." : "Đang xử lý mock (~2s)...";
+  st.textContent = mode === "live" ? "Calling Clothsy (usually 20-60s, this page waits for you)..." : "Running mock (~2s)...";
   document.getElementById("result").style.display = "none";
   try {
     const body = { garmentId, size: document.getElementById("size").value,
@@ -99,36 +101,43 @@ document.getElementById("go").onclick = async () => {
     if (mode === "live") body.personImageDataUrl = photoDataUrl;
     const r = await fetch("/api/tryon", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     let d = await r.json();
-    if (!r.ok) throw new Error(d.error || "lỗi server");
+    if (!r.ok) throw new Error(d.error || "server error");
     // Server trả "processing" khi Clothsy chưa xong trong ~40s đầu —
     // poll trạng thái mỗi 4s, tối đa ~2 phút, thay vì treo 1 request dài.
     if (d.status === "processing" && d.tryonId) {
       const keep = { garment: d.garment, sizeSuggestion: d.sizeSuggestion };
       const deadline = Date.now() + 120000;
       while (Date.now() < deadline) {
-        st.textContent = "Clothsy đang xử lý ảnh... (trang tự chờ, đừng đóng)";
+        st.textContent = "Clothsy is processing your photo... (please keep this tab open)";
         await new Promise(res => setTimeout(res, 4000));
         const sr = await fetch("/api/tryon-status?id=" + encodeURIComponent(d.tryonId));
         const sd = await sr.json();
-        if (!sr.ok) throw new Error(sd.error || "lỗi kiểm tra trạng thái");
+        if (!sr.ok) throw new Error(sd.error || "status check failed");
         d = Object.assign({}, keep, sd);
         if (d.status === "success" || d.status === "failed") break;
       }
       if (d.status !== "success" && d.status !== "failed") {
-        throw new Error("Clothsy xử lý quá lâu (>2 phút) — thử lại sau ít phút.");
+        throw new Error("Clothsy is taking too long (>2 min) — please retry in a few minutes.");
       }
     }
     document.getElementById("result").style.display = "block";
     document.getElementById("resultNote").textContent = d.note || "";
     document.getElementById("sizeOut").textContent = d.sizeSuggestion ? d.sizeSuggestion.note : "";
+    const cart = document.getElementById("cartBtn");
+    const recSize = d.sizeSuggestion && d.sizeSuggestion.suggested;
+    if (recSize && d.garment) {
+      cart.textContent = "Add to cart — " + d.garment.title + ", size " + recSize + " (" + d.garment.price + ")";
+      cart.style.display = "block";
+      cart.onclick = () => { document.getElementById("cartNote").textContent = "Added (demo checkout): " + d.garment.title + ", size " + recSize + ". In a real store this posts to the cart with the recommended size pre-selected."; };
+    } else { cart.style.display = "none"; }
     const img = document.getElementById("resultImg");
     if (d.resultUrl) { img.src = d.resultUrl; img.style.display = "block"; }
     else { img.style.display = "none"; }
-    st.textContent = d.mode === "mock" ? "Xong (mock). Ảnh thật sẽ hiện ở đây khi có key Clothsy."
-      : d.status === "failed" ? "Try-on thất bại — thử lại với ảnh khác."
-      : d.mode === "mock-fallback" ? "Live đang bận — đang hiện kết quả mẫu."
-      : "Xong — kết quả AI thật.";
-  } catch (e) { st.textContent = "Lỗi: " + e.message; }
+    st.textContent = d.mode === "mock" ? "Done (mock). A real AI result appears here when a Clothsy key is configured."
+      : d.status === "failed" ? "Try-on failed — please retry with a different photo."
+      : d.mode === "mock-fallback" ? "Live try-on is busy — showing a sample result instead."
+      : "Done — real AI result.";
+  } catch (e) { st.textContent = "Error: " + e.message; }
 };
 </script>
 </body>

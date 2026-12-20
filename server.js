@@ -21,9 +21,9 @@ const MODE = API_KEY ? "live" : "mock";
 // coats/garment-{1,3,6}.webp, convert JPEG 11/12) — demo chính thức chỉ có
 // áo khoác/trench, không có áo thun/váy, nên catalog đổi theo ảnh thật.
 const GARMENTS = {
-  trench: { title: "Trench coat nâu thắt đai", price: "1.290.000đ", file: "trench.jpg" },
-  cream: { title: "Trench dáng ngắn màu kem", price: "890.000đ", file: "cream.jpg" },
-  blackcoat: { title: "Áo khoác đen hai hàng cúc", price: "1.490.000đ", file: "blackcoat.jpg" },
+  trench: { title: "Tan belted trench coat", price: "1.290.000đ", file: "trench.jpg" },
+  cream: { title: "Cream cropped trench", price: "890.000đ", file: "cream.jpg" },
+  blackcoat: { title: "Black double-breasted coat", price: "1.490.000đ", file: "blackcoat.jpg" },
 };
 const DEFAULT_GARMENT = "trench";
 
@@ -38,11 +38,17 @@ function rateLimitLive(ip) {
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
   if (today !== dayKey) { dayKey = today; dayCount = 0; }
-  if (dayCount >= DAILY_CAP) return `Đã đạt trần ${DAILY_CAP} lượt try-on live hôm nay — thử lại ngày mai.`;
+  if (dayCount >= DAILY_CAP) return `Daily live try-on cap (${DAILY_CAP}) reached — please retry tomorrow.`;
   const hits = (ipHits.get(ip) || []).filter((t) => now - t < 3600_000);
-  if (hits.length >= PER_IP_HOUR) return `Tối đa ${PER_IP_HOUR} lượt try-on live/giờ cho mỗi người — thử lại sau.`;
+  if (hits.length >= PER_IP_HOUR) return `Limit of ${PER_IP_HOUR} live try-ons/hour reached — please retry later.`;
   hits.push(now); ipHits.set(ip, hits); dayCount++;
   return null;
+}
+function clientIp(req) {
+  // Behind Vercel's proxy every socket looks identical; use the first
+  // x-forwarded-for hop so the per-IP limit is per shopper, not global.
+  const xff = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return xff || req.socket.remoteAddress || "unknown";
 }
 function garmentPath(id) {
   return path.join(__dirname, "public", "garments", GARMENTS[id].file);
@@ -54,9 +60,9 @@ function sizeSuggestion({ heightCm, weightKg, size }) {
   if (h && w) {
     const bmi = w / ((h / 100) ** 2);
     const rec = bmi < 18.5 ? "S" : bmi < 23 ? "M" : bmi < 27 ? "L" : "XL";
-    return { suggested: rec, note: `BMI ~${bmi.toFixed(1)} — gợi ý size ${rec} (size bạn chọn: ${size || "chưa chọn"}).` };
+    return { suggested: rec, note: `BMI ~${bmi.toFixed(1)} — recommended size ${rec} (your usual size: ${size || "not given"}).` };
   }
-  return { suggested: size || "M", note: "Nhập chiều cao + cân nặng để gợi ý size theo BMI." };
+  return { suggested: size || "M", note: "Enter height + weight for a BMI-based size recommendation." };
 }
 
 function sendJson(res, code, obj) {
@@ -70,7 +76,7 @@ function readBody(req) {
     const chunks = [];
     req.on("data", (c) => {
       chunks.push(c);
-      if (Buffer.concat(chunks).length > 5 * 1024 * 1024) reject(new Error("body quá 5 MB"));
+      if (Buffer.concat(chunks).length > 5 * 1024 * 1024) reject(new Error("request body over 5 MB"));
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
     req.on("error", reject);
@@ -85,7 +91,7 @@ async function uploadImage(buf, type, filename) {
     headers: { Authorization: `Bearer ${API_KEY}` },
     body: form,
   });
-  if (!up.ok) throw new Error(`POST /images lỗi ${up.status}: ${(await up.text()).slice(0, 200)}`);
+  if (!up.ok) throw new Error(`POST /images failed ${up.status}: ${(await up.text()).slice(0, 200)}`);
   return (await up.json()).id;
 }
 
@@ -95,17 +101,17 @@ async function clothsyTryon({ personDataUrl, garmentId }) {
   // không tốn credit, không upload thừa.
   const gPath = garmentPath(gid);
   if (!fs.existsSync(gPath)) {
-    throw new Error(`Thiếu ảnh garment local public/garments/${GARMENTS[gid].file} — chưa chạy live được cho món này.`);
+    throw new Error(`Missing local garment image public/garments/${GARMENTS[gid].file}.`);
   }
   const gBuf = fs.readFileSync(gPath);
-  if (gBuf.length > 4 * 1024 * 1024) throw new Error(`Ảnh garment ${GARMENTS[gid].file} vượt 4 MB (giới hạn Clothsy)`);
+  if (gBuf.length > 4 * 1024 * 1024) throw new Error(`Garment image ${GARMENTS[gid].file} exceeds 4 MB (Clothsy limit)`);
   const gType = GARMENTS[gid].file.endsWith(".png") ? "image/png" : "image/jpeg";
 
   // 1. Upload ảnh người + ảnh garment -> img_... id (24h, upload miễn phí).
   const m = /^data:(image\/(?:jpeg|png));base64,(.+)$/.exec(personDataUrl || "");
-  if (!m) throw new Error("Ảnh người phải là data URL JPEG/PNG base64");
+  if (!m) throw new Error("Person photo must be a JPEG/PNG base64 data URL");
   const buf = Buffer.from(m[2], "base64");
-  if (buf.length > 4 * 1024 * 1024) throw new Error("Ảnh người vượt 4 MB (giới hạn Clothsy)");
+  if (buf.length > 4 * 1024 * 1024) throw new Error("Person photo exceeds 4 MB (Clothsy limit)");
   const personImageId = await uploadImage(buf, m[1], "person.jpg");
   const garmentImageId = await uploadImage(gBuf, gType, GARMENTS[gid].file);
 
@@ -128,8 +134,8 @@ async function clothsyTryon({ personDataUrl, garmentId }) {
     }),
   });
   const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(`POST /tryons lỗi ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`);
-  if (!data.id) throw new Error(`POST /tryons không trả id: ${JSON.stringify(data).slice(0, 200)}`);
+  if (!resp.ok) throw new Error(`POST /tryons failed ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`);
+  if (!data.id) throw new Error(`POST /tryons returned no id: ${JSON.stringify(data).slice(0, 200)}`);
   if (data.status === "success" || data.status === "failed") return data;
   const deadline = Date.now() + 40_000;
   let last = data;
@@ -146,7 +152,7 @@ async function getTryon(id) {
     headers: { Authorization: `Bearer ${API_KEY}` },
   });
   const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(`GET /tryons/${id} lỗi ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`);
+  if (!resp.ok) throw new Error(`GET /tryons/${id} failed ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`);
   return data; // { id, status, resultUrl, ... }
 }
 
@@ -172,7 +178,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && (req.url || "").startsWith("/api/tryon-status")) {
       const id = new URL(req.url, "http://localhost").searchParams.get("id") || "";
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
-        return sendJson(res, 400, { ok: false, error: "id không hợp lệ" });
+        return sendJson(res, 400, { ok: false, error: "invalid id" });
       }
       if (MODE === "mock") {
         return sendJson(res, 200, { mode: "mock", status: "success", tryonId: id, resultUrl: null });
@@ -184,9 +190,9 @@ const server = http.createServer(async (req, res) => {
           status: data.status,
           resultUrl: data.resultUrl || null,
           tryonId: data.id || id,
-          note: data.status === "success" ? "Kết quả AI thật từ Clothsy."
-            : data.status === "failed" ? "Try-on thất bại phía Clothsy — thử lại với ảnh khác."
-            : "Đang xử lý...",
+          note: data.status === "success" ? "Real AI result from Clothsy."
+            : data.status === "failed" ? "Try-on failed at Clothsy — please retry with a different photo."
+            : "Processing...",
         });
       } catch (e) {
         return sendJson(res, 502, { ok: false, error: String(e.message || e).slice(0, 300) });
@@ -204,14 +210,14 @@ const server = http.createServer(async (req, res) => {
           garment,
           sizeSuggestion: suggestion,
           resultUrl: null,
-          note: "MOCK — chưa phải kết quả AI thật. Khi có key Clothsy, server tự gọi API thật và trả resultUrl.",
+          note: "MOCK — not a real AI result. With a Clothsy key configured, the server calls the real API and returns a resultUrl.",
         });
       }
       const gid = GARMENTS[body.garmentId] ? body.garmentId : DEFAULT_GARMENT;
       if (!fs.existsSync(garmentPath(gid))) {
-        return sendJson(res, 503, { ok: false, error: `Ảnh garment ${GARMENTS[gid].file} chưa có trên server — món này chưa chạy live được.` });
+        return sendJson(res, 503, { ok: false, error: `Garment image ${GARMENTS[gid].file} missing on server.` });
       }
-      const limited = rateLimitLive(req.socket.remoteAddress || "unknown");
+      const limited = rateLimitLive(clientIp(req));
       if (limited) return sendJson(res, 429, { ok: false, error: limited });
       let data;
       try {
@@ -222,7 +228,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, {
           mode: "mock-fallback", status: "success", garment, sizeSuggestion: suggestion,
           resultUrl: null,
-          note: "Live try-on đang bận (" + String(e.message || e).slice(0, 120) + ") — hiển thị kết quả mẫu, thử lại sau ít phút để xem AI thật.",
+          note: "Live try-on is busy right now — showing a sample result. Retry in a few minutes for the real AI result.",
         });
       }
       return sendJson(res, 200, {
@@ -232,10 +238,10 @@ const server = http.createServer(async (req, res) => {
         tryonId: data.id,
         garment,
         sizeSuggestion: suggestion,
-        note: data.status === "success" ? "Kết quả AI thật từ Clothsy."
-          : data.status === "processing" ? "Đang xử lý phía Clothsy — trang sẽ tự chờ kết quả..."
-          : data.status === "failed" ? "Try-on thất bại phía Clothsy — thử lại với ảnh khác."
-          : `Try-on chưa xong: ${data.status}`,
+        note: data.status === "success" ? "Real AI result from Clothsy."
+          : data.status === "processing" ? "Processing at Clothsy — this page will wait for the result..."
+          : data.status === "failed" ? "Try-on failed at Clothsy — please retry with a different photo."
+          : `Try-on not finished yet: ${data.status}`,
       });
     }
     if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
@@ -254,5 +260,7 @@ if (require.main === module) {
 }
 module.exports = server;
 module.exports.rateLimitLive = rateLimitLive;
+module.exports.clientIp = clientIp;
+module.exports.sizeSuggestion = sizeSuggestion;
 module.exports.GARMENTS = GARMENTS;
 module.exports.garmentPath = garmentPath;

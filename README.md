@@ -1,41 +1,62 @@
-# FitCheck — HackTheFashion Global'26 (mock + live đã verify)
+# FitCheck — AI Virtual Try-On with Size Recommendation
 
-- **Project:** FitCheck, track **E-Commerce Integration**, team PepperResearch (solo).
-- **Deadline nộp:** 01/01/2027 06:45 VN. **Giải (theo rules):** $10,000 tổng (1st $5,000 / 2nd $3,000 / 3rd $2,000).
-- **Nộp gì:** repo + screenshots + video demo 1–3 phút + test link.
-- **Trạng thái (12/12):** key Clothsy đã về 11/12 (100 credits, còn ~99), live try-on qua API đã thành công 11/12 (~18s, tốn 1 credit). 3 ảnh garment thật đóng gói local ở `public/garments/` (trench/cream/blackcoat). Mock chạy không cần key; live cần env `CLOTHSY_API_KEY` do Luân tự set trên host (không qua chat). Rate-limit live: 3 lượt/giờ/IP, trần 20 lượt/ngày.
+**HackTheFashion Global'26 · E-Commerce Integration track · Solo entry**
+Live demo: https://fitcheck-one-teal.vercel.app · Video: https://youtu.be/569hS-m2upU
 
-## Clothsy Try-on API — đã tra docs thật (10/12)
+FitCheck lets a shopper see a garment on their own photo **and** get a size
+recommendation in the same step — attacking the two reasons people return
+clothes bought online: "it didn't look like that on me" and "wrong size."
+The result card closes the loop with an "Add to cart — size M" action using
+the recommended size.
 
-Nguồn: https://clothsyai.fabricvton.com/docs/api (Introduction, SDK, Create try-on, Custom store).
+## How it works
 
-- Base URL: `https://api.clothsyai.fabricvton.com/api/v1` — auth `Authorization: Bearer <key>` **chỉ gọi từ server**, không bao giờ để key lọt ra browser.
-- Flow: `POST /images` (upload JPEG/PNG ≤ 4 MB, free, trả `{id, expiresAt}`, id dùng được 24h) → `POST /tryons` với `{personImageId|personImageUrl, garmentImageId|garmentImageUrl, title?, consent: true}` + header `Idempotency-Key` (8–128 ký tự, UUID) → 202 `{id, pollUrl}` → poll `GET /tryons/{id}` mỗi 2–3s tới `status: success|failed`, lấy `resultUrl` (xem được 24h). Hoặc `POST /tryons/sync` — chặn ~55s, trả thẳng kết quả.
-- Giá: **1 credit / 1 try-on xong**; fail được hoàn credit. Tài khoản mới có **20 free credits**. Giới hạn 12 try-on/phút.
-- SDK chính thức: `clothsy-ai` (TypeScript, Node 18+). Server này dùng HTTP trực tiếp để không cần `npm install`.
-- Consent bắt buộc: người trong ảnh phải là người lớn, là ảnh của chính họ, và đồng ý cho xử lý ảnh.
+1. Upload your photo (JPEG/PNG ≤ 4 MB) and tick the consent gate
+   (18+, your own photo, consent to processing). The try-on button stays
+   disabled until both are present.
+2. Pick one of three demo garments (photos bundled locally, never hotlinked).
+3. Enter height, weight and your usual size — FitCheck computes a BMI-based
+   size suggestion (S/M/L/XL) shown next to the try-on result.
+4. The server sends the photo to the **Clothsy AI Try-on API** and returns the
+   AI-generated result, labeled as AI-generated. Real try-ons completed
+   end-to-end in ~18s (11 Dec) and 22.9s through the deployed site (17 Dec).
 
-## Chạy mock (không cần key)
+## Architecture
+
+- **Zero-dependency Node.js server** (Node 18+, built-in `http`/`fetch` —
+  no `npm install`, nothing to break on a free host).
+- **Server-side Clothsy integration**: the API key lives only in an
+  environment variable and never reaches the browser. Flow:
+  `POST /images` (person + garment upload) → `POST /tryons` with a UUID
+  `Idempotency-Key` (safe retries, no double-charged credits) and
+  `consent: true` → poll `GET /tryons/{id}`. The server answers
+  asynchronously (`processing` + client polling via `/api/tryon-status`) so a
+  20–60s try-on never hangs on one long request or a serverless timeout.
+- **Honest mock/live modes**: without `CLOTHSY_API_KEY` the same codebase runs
+  in clearly-labeled mock mode (full flow, real size suggestion, UI states
+  plainly that no AI image was generated). `/api/health` reports the mode.
+  If live try-on is busy, the demo shows a labeled sample result with the
+  reason instead of an error page.
+- **Credit guardrails**: live try-ons are rate-limited per shopper IP
+  (3/hour, via `x-forwarded-for` behind the host proxy) with a 20/day global
+  cap, so a public test link cannot drain the credit balance.
+- **Privacy**: in mock mode the photo never leaves the browser; in live mode
+  it goes browser → this server → Clothsy and is not stored by FitCheck.
+
+## Run it
 
 ```bash
-node server.js          # mặc định port 8137 -> http://localhost:8137
+node server.js            # mock mode, http://localhost:8137
+CLOTHSY_API_KEY=... node server.js   # live mode
+npm test                  # unit tests (size suggestion, rate limit, client IP)
 ```
 
-- Trang cho upload ảnh người + chọn 1 trong 3 mẫu áo + nhập size → bấm "Thử đồ".
-- Ở chế độ mock, server trả kết quả giả sau ~2s: ảnh người dùng upload (hiện lại kèm nhãn MOCK) + gợi ý size. **Không có ảnh AI thật nào được tạo ra ở chế độ này** — nhãn MOCK ghi rõ trên giao diện.
-- Ảnh upload ở mock không rời khỏi máy chạy server (chỉ lưu tạm trong RAM của request).
+## Roadmap
 
-## Bật live
+Per-brand size charts replacing the BMI heuristic, before/after comparison
+slider, real catalog integration, and an embeddable widget for storefronts
+with per-store keys kept server-side.
 
-```bash
-CLOTHSY_API_KEY=<key> node server.js
-```
+## License
 
-Server tự chuyển sang live: upload ảnh lên `POST /images`, gọi `POST /tryons/sync` (chờ tối đa ~55s), trả `resultUrl` thật về trang. Key chỉ nằm trong biến môi trường, không commit, không gửi ra browser.
-
-## Còn thiếu trước khi nộp
-
-1. Deploy lên host free để có test link public (Railway Free đã kín slot GhostQA — cần host khác, vd Vercel/Render free); Luân tự set env key trên host.
-2. Test 1 lượt try-on trọn vẹn qua app live trên test link (tốn 1 credit).
-3. Chụp screenshots + quay video demo 1–3 phút (màn hình + giọng máy, không facecam) theo VIDEO_SCRIPT.md.
-4. Đẩy repo public (scan secret trước) + điền Devpost từ DEVPOST_DRAFT.md; Luân bấm nộp trước 30/12/2026 06:45 VN.
+MIT — see [LICENSE](LICENSE). Garment photos are from Clothsy's official demo.
