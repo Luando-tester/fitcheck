@@ -45,10 +45,11 @@ function rateLimitLive(ip) {
   return null;
 }
 function clientIp(req) {
-  // Behind Vercel's proxy every socket looks identical; use the first
-  // x-forwarded-for hop so the per-IP limit is per shopper, not global.
-  const xff = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  return xff || req.socket.remoteAddress || "unknown";
+  // Behind Vercel's proxy every socket looks identical. The client controls
+  // the first x-forwarded-for hop(s); the trusted proxy appends the real IP
+  // last, so use the last hop or the per-IP limit is trivially spoofed.
+  const hops = String(req.headers["x-forwarded-for"] || "").split(",").map((h) => h.trim()).filter(Boolean);
+  return hops[hops.length - 1] || req.socket.remoteAddress || "unknown";
 }
 function garmentPath(id) {
   return path.join(__dirname, "public", "garments", GARMENTS[id].file);
@@ -57,7 +58,7 @@ function garmentPath(id) {
 function sizeSuggestion({ heightCm, weightKg, size }) {
   const h = Number(heightCm) || 0;
   const w = Number(weightKg) || 0;
-  if (h && w) {
+  if (h > 0 && w > 0 && Number.isFinite(h) && Number.isFinite(w)) {
     const bmi = w / ((h / 100) ** 2);
     const rec = bmi < 18.5 ? "S" : bmi < 23 ? "M" : bmi < 27 ? "L" : "XL";
     return { suggested: rec, note: `BMI ~${bmi.toFixed(1)} — recommended size ${rec} (your usual size: ${size || "not given"}).` };
@@ -74,12 +75,18 @@ function sendJson(res, code, obj) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on("data", (c) => {
+    let size = 0;
+    const cleanup = () => { req.removeListener("data", onData); req.removeListener("end", onEnd); req.removeListener("error", onError); };
+    const onData = (c) => {
+      size += c.length;
+      if (size > 5 * 1024 * 1024) { cleanup(); chunks.length = 0; if (req.resume) req.resume(); reject(new Error("request body over 5 MB")); return; }
       chunks.push(c);
-      if (Buffer.concat(chunks).length > 5 * 1024 * 1024) reject(new Error("request body over 5 MB"));
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
-    req.on("error", reject);
+    };
+    const onEnd = () => { cleanup(); resolve(Buffer.concat(chunks).toString("utf-8")); };
+    const onError = (e) => { cleanup(); reject(e); };
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
   });
 }
 
@@ -264,3 +271,4 @@ module.exports.clientIp = clientIp;
 module.exports.sizeSuggestion = sizeSuggestion;
 module.exports.GARMENTS = GARMENTS;
 module.exports.garmentPath = garmentPath;
+module.exports.readBody = readBody;
