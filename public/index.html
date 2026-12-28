@@ -71,11 +71,18 @@
 
 <script>
 let garmentId = "trench", photoDataUrl = "", mode = "mock";
+// Badge reflects what actually happened, not just whether a key exists:
+// "configured" until a real result returns, SAMPLE if live fell back.
+function setBadge(text, isLive) {
+  const b = document.getElementById("modeBadge");
+  b.textContent = text;
+  b.classList.toggle("live", !!isLive);
+}
 fetch("/api/health").then(r => r.json()).then(d => {
   mode = d.mode;
-  const b = document.getElementById("modeBadge");
-  if (mode === "live") { b.textContent = "LIVE — real Clothsy API"; b.classList.add("live"); }
-});
+  if (mode === "live") setBadge("Clothsy API configured — live try-on", true);
+  else setBadge("MOCK — sample only, no live API", false);
+}).catch(() => setBadge("Mode unknown — server unreachable", false));
 document.querySelectorAll(".g").forEach(el => el.onclick = () => {
   document.querySelectorAll(".g").forEach(x => x.classList.remove("sel"));
   el.classList.add("sel"); garmentId = el.dataset.id;
@@ -120,6 +127,9 @@ document.getElementById("go").onclick = async () => {
         throw new Error("Clothsy is taking too long (>2 min) — please retry in a few minutes.");
       }
     }
+    if (d.mode === "mock-fallback") setBadge("SAMPLE — live API unavailable right now", false);
+    else if (d.mode === "mock") setBadge("MOCK — sample only, no live API", false);
+    else if (d.mode === "live" && d.status === "success") setBadge("LIVE — real Clothsy result", true);
     document.getElementById("result").style.display = "block";
     document.getElementById("resultNote").textContent = d.note || "";
     document.getElementById("sizeOut").textContent = d.sizeSuggestion ? d.sizeSuggestion.note : "";

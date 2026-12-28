@@ -28,3 +28,10 @@ test("garments: three bundled garments with local images", () => {
   assert.deepEqual(Object.keys(srv.GARMENTS).sort(), ["blackcoat", "cream", "trench"]);
   for (const id of Object.keys(srv.GARMENTS)) assert.ok(fs.existsSync(srv.garmentPath(id)), id);
 });
+test("badge: never claims LIVE from key presence alone; fallback shows SAMPLE", () => {
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "index.html"), "utf8");
+  assert.ok(!html.includes('b.textContent = "LIVE — real Clothsy API"'));
+  assert.match(html, /Clothsy API configured/);
+  assert.match(html, /SAMPLE — live API unavailable right now/);
+  assert.match(html, /d\.mode === "mock-fallback"\) setBadge\("SAMPLE/);
+});
