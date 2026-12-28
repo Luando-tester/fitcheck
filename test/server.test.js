@@ -105,3 +105,40 @@ test("readBody: resolves normal body", async () => {
   fakeReq.emit("end");
   assert.equal(await p, '{"ok":true}');
 });
+
+// ── hardening round (Kiro quota exhausted; coordinator review) ──────────────
+test("garmentId prototype keys resolve to default, never crash", () => {
+  assert.equal(srv.resolveGarmentId("__proto__"), "trench");
+  assert.equal(srv.resolveGarmentId("constructor"), "trench");
+  assert.equal(srv.resolveGarmentId("cream"), "cream");
+  assert.equal(srv.resolveGarmentId(undefined), "trench");
+});
+test("size suggestion: implausible measurements fall back, size allowlisted", () => {
+  assert.ok(!/BMI ~/.test(srv.sizeSuggestion({ heightCm: 1, weightKg: 65 }).note));
+  assert.ok(!/BMI ~/.test(srv.sizeSuggestion({ heightCm: 170, weightKg: 5000 }).note));
+  assert.equal(srv.sizeSuggestion({ size: "huge" }).suggested, "M");
+  assert.equal(srv.sizeSuggestion({ size: " xl " }).suggested, "XL");
+});
+test("validatePersonPhoto: magic bytes must match declared type", () => {
+  const png = Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3]).toString("base64");
+  assert.equal(srv.validatePersonPhoto(`data:image/png;base64,${png}`).type, "image/png");
+  assert.throws(() => srv.validatePersonPhoto(`data:image/jpeg;base64,${png}`), /does not match/);
+  assert.throws(() => srv.validatePersonPhoto("data:image/png;base64,!!!"), /base64 data URL/);
+  assert.throws(() => srv.validatePersonPhoto(""), /base64 data URL/);
+});
+test("http: health tolerates query string; malformed JSON is 400 not 500", async () => {
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const health = await fetch(base + "/api/health?x=1");
+    assert.equal(health.status, 200);
+    const bad = await fetch(base + "/api/tryon", { method: "POST", body: "{nope" });
+    assert.equal(bad.status, 400);
+    const proto = await fetch(base + "/api/tryon", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ garmentId: "__proto__", heightCm: 170, weightKg: 65 }),
+    });
+    assert.equal(proto.status, 200); // mock mode in tests; must not 500
+    assert.equal((await proto.json()).garment.title, srv.GARMENTS.trench.title);
+  } finally { await new Promise((r) => srv.close(r)); }
+});

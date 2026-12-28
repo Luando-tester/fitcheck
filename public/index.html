@@ -41,17 +41,17 @@
 <div class="card">
   <label>2. Pick a garment</label>
   <div class="garments">
-    <div class="g sel" data-id="trench"><img src="/garments/trench.jpg" alt="Tan belted trench coat" onerror="this.outerHTML='&lt;div class=sw style=background:#d9b98c&gt;&lt;/div&gt;'">Tan belted trench coat<br><b>1.290.000đ</b></div>
-    <div class="g" data-id="cream"><img src="/garments/cream.jpg" alt="Cream cropped trench" onerror="this.outerHTML='&lt;div class=sw style=background:#ffe9c9&gt;&lt;/div&gt;'">Cream cropped trench<br><b>890.000đ</b></div>
-    <div class="g" data-id="blackcoat"><img src="/garments/blackcoat.jpg" alt="Black double-breasted coat" onerror="this.outerHTML='&lt;div class=sw style=background:#333&gt;&lt;/div&gt;'">Black double-breasted coat<br><b>1.490.000đ</b></div>
+    <div class="g sel" data-id="trench" role="button" tabindex="0" aria-pressed="true"><img src="/garments/trench.jpg" alt="Tan belted trench coat" onerror="this.outerHTML='&lt;div class=sw style=background:#d9b98c&gt;&lt;/div&gt;'">Tan belted trench coat<br><b>1.290.000đ</b></div>
+    <div class="g" data-id="cream" role="button" tabindex="0" aria-pressed="false"><img src="/garments/cream.jpg" alt="Cream cropped trench" onerror="this.outerHTML='&lt;div class=sw style=background:#ffe9c9&gt;&lt;/div&gt;'">Cream cropped trench<br><b>890.000đ</b></div>
+    <div class="g" data-id="blackcoat" role="button" tabindex="0" aria-pressed="false"><img src="/garments/blackcoat.jpg" alt="Black double-breasted coat" onerror="this.outerHTML='&lt;div class=sw style=background:#333&gt;&lt;/div&gt;'">Black double-breasted coat<br><b>1.490.000đ</b></div>
   </div>
 </div>
 
 <div class="card">
   <label>3. Your measurements (for the size recommendation)</label>
   <div style="display:flex;gap:10px">
-    <div style="flex:1"><label>Height (cm)</label><input type="number" id="height" placeholder="e.g. 170"></div>
-    <div style="flex:1"><label>Weight (kg)</label><input type="number" id="weight" placeholder="e.g. 65"></div>
+    <div style="flex:1"><label>Height (cm)</label><input type="number" id="height" min="100" max="250" placeholder="e.g. 170"></div>
+    <div style="flex:1"><label>Weight (kg)</label><input type="number" id="weight" min="25" max="400" placeholder="e.g. 65"></div>
     <div style="flex:1"><label>Your usual size</label><input type="text" id="size" placeholder="M"></div>
   </div>
 </div>
@@ -80,16 +80,23 @@ function setBadge(text, isLive) {
 }
 fetch("/api/health").then(r => r.json()).then(d => {
   mode = d.mode;
-  if (mode === "live") setBadge("Clothsy API configured — live try-on", true);
+  if (mode === "live") setBadge("Clothsy API configured — live try-on", false);
   else setBadge("MOCK — sample only, no live API", false);
 }).catch(() => setBadge("Mode unknown — server unreachable", false));
-document.querySelectorAll(".g").forEach(el => el.onclick = () => {
-  document.querySelectorAll(".g").forEach(x => x.classList.remove("sel"));
-  el.classList.add("sel"); garmentId = el.dataset.id;
+document.querySelectorAll(".g").forEach(el => {
+  const pick = () => {
+    document.querySelectorAll(".g").forEach(x => { x.classList.remove("sel"); x.setAttribute("aria-pressed", "false"); });
+    el.classList.add("sel"); el.setAttribute("aria-pressed", "true"); garmentId = el.dataset.id;
+  };
+  el.onclick = pick;
+  el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
 });
 document.getElementById("photo").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
-  if (f.size > 4 * 1024 * 1024) { alert("Photo exceeds 4 MB — Clothsy cannot accept it."); return; }
+  if (f.size > 4 * 1024 * 1024 || !["image/jpeg", "image/png"].includes(f.type)) {
+    photoDataUrl = ""; document.getElementById("preview").style.display = "none"; check();
+    alert("Photo must be JPEG/PNG up to 4 MB — Clothsy cannot accept it."); return;
+  }
   const r = new FileReader();
   r.onload = () => { photoDataUrl = r.result; const p = document.getElementById("preview"); p.src = photoDataUrl; p.style.display = "block"; check(); };
   r.readAsDataURL(f);
